@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: tiktokai
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      # Render generates these two; they never appear in this repository.
+      - key: MCP_API_KEY
+        generateValue: true
+      - key: TOKEN_ENCRYPTION_KEY
+        generateValue: true
+      # Add these in the Render dashboard, on the service's Environment page:
+      #   DATABASE_URL, TIKTOK_CLIENT_KEY, TIKTOK_CLIENT_SECRET

@@ -42,7 +42,7 @@ openssl rand -hex 32  # TOKEN_ENCRYPTION_KEY (64 hex chars)
 openssl rand -base64 48 # MCP_API_KEY
 ```
 
-The SQLite database is created at `DATABASE_PATH`. Back it up securely. Never commit `.env` or the database.
+Tables are created automatically in the Postgres database at `DATABASE_URL`. Never commit `.env`.
 
 ## TikTok Developer Portal setup
 
@@ -53,30 +53,24 @@ The SQLite database is created at `DATABASE_PATH`. Back it up securely. Never co
 5. For direct posting, enable Direct Post and submit the app for Content Posting API audit. Until audit approval, public visibility is restricted.
 6. Verify your media hosting domain/URL prefix for `PULL_FROM_URL` publishing.
 
-## Deploy to Fly.io
+## Deploy to Render (free) with a Neon database
 
-This repository includes a `fly.toml` and Dockerfile. Example:
+`render.yaml` defines a free Render web service. Data is stored in Postgres, because free Render services have no persistent disk. Render generates `MCP_API_KEY` and `TOKEN_ENCRYPTION_KEY`.
 
-```bash
-fly launch --no-deploy
-fly volumes create tiktok_data --region sin --size 1
-fly secrets set \
-  TIKTOK_CLIENT_KEY='...' \
-  TIKTOK_CLIENT_SECRET='...' \
-  TIKTOK_REDIRECT_URI='https://YOUR_APP.fly.dev/oauth/tiktok/callback' \
-  BASE_URL='https://YOUR_APP.fly.dev' \
-  TOKEN_ENCRYPTION_KEY="$(openssl rand -hex 32)" \
-  MCP_API_KEY="$(openssl rand -base64 48)" \
-fly deploy
-```
+1. Create a free Postgres database, for example on Neon.
+2. In Render, create a Blueprint from this repository.
+3. On the service's **Environment** page, add `DATABASE_URL`, `TIKTOK_CLIENT_KEY` and `TIKTOK_CLIENT_SECRET`.
+4. In the TikTok Developer Portal, register `https://YOUR_HOST/oauth/tiktok/callback`.
 
-If `fly launch` generated a different app name or volume name, update `fly.toml` accordingly. Keep one app instance for this SQLite starter unless you move the database to PostgreSQL; SQLite on a single persistent volume is not a multi-region/high-availability database. Ensure the persistent volume is mounted at `/data`.
+`/health` lists the names of any settings that are still missing. Free services sleep after 15 minutes without traffic, so the first request afterwards is slow. Do not change `TOKEN_ENCRYPTION_KEY` after connecting accounts: stored logins could no longer be read.
+
+The Dockerfile and `fly.toml` also work on Fly.io, with the same settings supplied as Fly secrets.
 
 Check deployment:
 
 ```bash
-curl https://YOUR_APP.fly.dev/health
-curl -H 'Authorization: Bearer YOUR_MCP_API_KEY' https://YOUR_APP.fly.dev/admin/connect-links
+curl https://YOUR_HOST/health
+curl -H 'Authorization: Bearer YOUR_MCP_API_KEY' https://YOUR_HOST/admin/connect-links
 ```
 
 The second command returns private Creator and Business OAuth links. Do not share these links publicly; anyone possessing one can connect an account to your workspace. Open the desired link, sign in to TikTok, and authorize. The callback confirms the connected account.
@@ -85,13 +79,13 @@ The second command returns private Creator and Business OAuth links. Do not shar
 
 The remote endpoint is:
 
-`https://YOUR_APP.fly.dev/mcp`
+`https://YOUR_HOST/mcp`
 
 Transport: Streamable HTTP. Authentication: HTTP Bearer token using `MCP_API_KEY`.
 
 In an MCP client that supports remote Streamable HTTP servers, add:
 
-- URL: `https://YOUR_APP.fly.dev/mcp`
+- URL: `https://YOUR_HOST/mcp`
 - Authorization header: `Bearer YOUR_MCP_API_KEY`
 
 Claude Desktop's remote connector UI and supported plans/features can change. If your Claude client cannot configure a custom authorization header for a remote MCP server, use an MCP gateway/client that supports bearer headers, or deploy a local stdio bridge that securely forwards to this endpoint. Never put the API key in a public URL.
@@ -102,7 +96,7 @@ Example generic MCP client config (only if the client supports remote HTTP heade
 {
   "mcpServers": {
     "tiktok": {
-      "url": "https://YOUR_APP.fly.dev/mcp",
+      "url": "https://YOUR_HOST/mcp",
       "headers": { "Authorization": "Bearer YOUR_MCP_API_KEY" }
     }
   }
@@ -140,7 +134,7 @@ Example generic MCP client config (only if the client supports remote HTTP heade
 - OAuth state is random, single-use, and expires after 10 minutes.
 - HTTPS is mandatory in production. Restrict access to `/admin/*` and protect the connect URLs.
 - Keep secrets in the hosting provider's secret manager. Rotate the MCP key if exposed.
-- Use a managed PostgreSQL database and tenant-scoped API keys before offering this as a multi-customer SaaS. This starter is a single-workspace deployment.
+- Use tenant-scoped API keys before offering this as a multi-customer SaaS. This starter is a single-workspace deployment.
 - Add request logging/monitoring without logging bearer tokens, authorization codes, or OAuth secrets.
 
 ## API references

@@ -1,5 +1,5 @@
 import { config } from './config.js';
-import { db } from './db.js';
+import { query } from './db.js';
 import { decrypt, encrypt } from './crypto.js';
 
 export type AccountType = 'creator' | 'business';
@@ -11,11 +11,11 @@ export interface AccountRow {
 const now = () => Math.floor(Date.now() / 1000);
 const refreshLocks = new Map<string, Promise<AccountRow>>();
 
-export function listAccountRows(): AccountRow[] {
-  return db.prepare('SELECT * FROM accounts ORDER BY created_at').all() as AccountRow[];
+export async function listAccountRows(): Promise<AccountRow[]> {
+  return query<AccountRow>('SELECT * FROM accounts ORDER BY created_at');
 }
-export function getAccountRow(id: string): AccountRow {
-  const row = db.prepare('SELECT * FROM accounts WHERE id = ?').get(id) as AccountRow | undefined;
+export async function getAccountRow(id: string): Promise<AccountRow> {
+  const [row] = await query<AccountRow>('SELECT * FROM accounts WHERE id = $1', [id]);
   if (!row) throw new Error(`No connected TikTok account found with id: ${id}`);
   return row;
 }
@@ -43,31 +43,30 @@ export async function exchangeCode(code: string, accountType: AccountType) {
   if (!user?.open_id) throw new Error('TikTok did not return an open_id for this account.');
   const timestamp = now();
   const id = `tt_${user.open_id}`;
-  db.prepare(`INSERT INTO accounts (id,open_id,display_name,username,account_type,scopes,access_token_enc,refresh_token_enc,access_expires_at,refresh_expires_at,created_at,updated_at)
-    VALUES (@id,@open_id,@display_name,@username,@account_type,@scopes,@access_token_enc,@refresh_token_enc,@access_expires_at,@refresh_expires_at,@created_at,@updated_at)
+  await query(`INSERT INTO accounts (id,open_id,display_name,username,account_type,scopes,access_token_enc,refresh_token_enc,access_expires_at,refresh_expires_at,created_at,updated_at)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)
     ON CONFLICT(open_id) DO UPDATE SET display_name=excluded.display_name, account_type=excluded.account_type, scopes=excluded.scopes,
     access_token_enc=excluded.access_token_enc, refresh_token_enc=excluded.refresh_token_enc,
-    access_expires_at=excluded.access_expires_at, refresh_expires_at=excluded.refresh_expires_at, updated_at=excluded.updated_at`).run({
-      id, open_id: user.open_id, display_name: user.display_name ?? null, username: null, account_type: accountType,
-      scopes: token.scope ?? '', access_token_enc: encrypt(token.access_token), refresh_token_enc: encrypt(token.refresh_token),
-      access_expires_at: timestamp + Number(token.expires_in ?? 7200),
-      refresh_expires_at: timestamp + Number(token.refresh_expires_in ?? 15552000), created_at: timestamp, updated_at: timestamp
-    });
-  return publicAccount(getAccountRow(id));
+    access_expires_at=excluded.access_expires_at, refresh_expires_at=excluded.refresh_expires_at, updated_at=excluded.updated_at`, [
+      id, user.open_id, user.display_name ?? null, null, accountType, token.scope ?? '',
+      encrypt(token.access_token), encrypt(token.refresh_token),
+      timestamp + Number(token.expires_in ?? 7200), timestamp + Number(token.refresh_expires_in ?? 15552000), timestamp
+    ]);
+  return publicAccount(await getAccountRow(id));
 }
 
 async function refresh(row: AccountRow): Promise<AccountRow> {
   if (row.refresh_expires_at <= now()) throw new Error(`TikTok refresh token expired for ${row.id}; reconnect this account.`);
   const token = await tokenRequest({ grant_type: 'refresh_token', refresh_token: decrypt(row.refresh_token_enc) });
   const timestamp = now();
-  db.prepare(`UPDATE accounts SET access_token_enc=?, refresh_token_enc=?, access_expires_at=?, refresh_expires_at=?, updated_at=? WHERE id=?`)
-    .run(encrypt(token.access_token), encrypt(token.refresh_token), timestamp + Number(token.expires_in ?? 7200),
-      timestamp + Number(token.refresh_expires_in ?? 15552000), timestamp, row.id);
+  await query(`UPDATE accounts SET access_token_enc=$1, refresh_token_enc=$2, access_expires_at=$3, refresh_expires_at=$4, updated_at=$5 WHERE id=$6`,
+    [encrypt(token.access_token), encrypt(token.refresh_token), timestamp + Number(token.expires_in ?? 7200),
+      timestamp + Number(token.refresh_expires_in ?? 15552000), timestamp, row.id]);
   return getAccountRow(row.id);
 }
 
 export async function accessToken(accountId: string): Promise<string> {
-  let row = getAccountRow(accountId);
+  let row = await getAccountRow(accountId);
   if (row.access_expires_at < now() + 300) {
     let pending = refreshLocks.get(accountId);
     if (!pending) {
@@ -93,13 +92,13 @@ export async function tiktokFetch(token: string, endpoint: string, options: { fi
 }
 
 export async function disconnectAccount(accountId: string) {
-  const row = getAccountRow(accountId);
+  const row = await getAccountRow(accountId);
   const token = decrypt(row.access_token_enc);
   const response = await fetch('https://open.tiktokapis.com/v2/oauth/revoke/', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ client_key: config.clientKey, client_secret: config.clientSecret, token })
   });
   if (!response.ok) throw new Error(`TikTok token revocation failed: ${response.status}`);
-  db.prepare('DELETE FROM accounts WHERE id=?').run(accountId);
+  await query('DELETE FROM accounts WHERE id=$1', [accountId]);
   return { disconnected: true, account_id: accountId };
 }

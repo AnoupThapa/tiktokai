@@ -6,7 +6,7 @@
 - [ ] Enable Content Posting API; enable Direct Post and complete audit if public direct posts are required.
 - [ ] Verify the media hosting domain for TikTok `PULL_FROM_URL`.
 - [ ] Set all environment secrets from `.env.example` in the hosting secret manager.
-- [ ] Attach persistent storage at `/data`; take encrypted backups.
+- [ ] Set `DATABASE_URL` to a Postgres database.
 - [ ] Deploy and verify `/health`.
 - [ ] Retrieve `/admin/connect-links` using the MCP API key and connect the accounts.
 - [ ] Add the `/mcp` Streamable HTTP endpoint to Claude/another MCP client with Bearer authentication.

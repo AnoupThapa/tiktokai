@@ -4,10 +4,10 @@ import { randomBytes } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
-import { config } from './config.js';
-import { db } from './db.js';
+import { config, missingSettings } from './config.js';
+import { query } from './db.js';
 import { safeEqual } from './crypto.js';
-import { accessToken, disconnectAccount, exchangeCode, getAccountRow, listAccountRows, publicAccount, tiktokFetch, type AccountType } from './tiktok.js';
+import { accessToken, disconnectAccount, exchangeCode, listAccountRows, publicAccount, tiktokFetch, type AccountType } from './tiktok.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -32,10 +32,14 @@ function apiAuth(req: Request, res: Response, next: NextFunction) {
 }
 
 
-app.get('/health', (_req, res) => res.json({ ok: true, service: 'tiktok-ai-mcp', version: '1.0.0' }));
-app.get('/oauth/tiktok/start', (req, res) => {
+app.get('/health', (_req, res) => res.json({ ok: true, service: 'tiktok-ai-mcp', version: '1.1.0', ready: missingSettings.length === 0, missing_settings: missingSettings }));
+app.use((_req, res, next) => {
+  if (missingSettings.length) return res.status(503).json({ error: `Setup is not finished. Missing settings: ${missingSettings.join(', ')}` });
+  next();
+});
+app.get('/oauth/tiktok/start', async (req, res) => {
   const state = typeof req.query.state === 'string' ? req.query.state : '';
-  const saved = db.prepare('SELECT account_type,created_at FROM oauth_states WHERE state=?').get(state) as { account_type: AccountType; created_at: number } | undefined;
+  const [saved] = await query<{ account_type: AccountType; created_at: number }>('SELECT account_type,created_at FROM oauth_states WHERE state=$1', [state]);
   if (!saved || saved.created_at < Math.floor(Date.now() / 1000) - 600) return res.status(401).send('Invalid or expired connection link. Generate a fresh link from /admin/connect-links.');
   const scopes = ['user.info.basic', 'user.info.profile', 'user.info.stats', 'video.list', 'video.upload', 'video.publish'];
   const url = new URL('https://www.tiktok.com/v2/auth/authorize/');
@@ -48,8 +52,7 @@ app.get('/oauth/tiktok/callback', async (req, res) => {
   const state = typeof req.query.state === 'string' ? req.query.state : '';
   if (req.query.error) return res.status(400).send(`TikTok authorization failed: ${String(req.query.error_description ?? req.query.error)}`);
   if (!code || !state) return res.status(400).send('TikTok OAuth callback missing code or state.');
-  const saved = db.prepare('SELECT account_type,created_at FROM oauth_states WHERE state=?').get(state) as { account_type: AccountType; created_at: number } | undefined;
-  db.prepare('DELETE FROM oauth_states WHERE state=?').run(state);
+  const [saved] = await query<{ account_type: AccountType; created_at: number }>('DELETE FROM oauth_states WHERE state=$1 RETURNING account_type,created_at', [state]);
   if (!saved || saved.created_at < Math.floor(Date.now() / 1000) - 600) return res.status(400).send('Invalid or expired OAuth state. Restart account connection.');
   try {
     const account = await exchangeCode(code, saved.account_type);
@@ -63,9 +66,9 @@ function escapeHtml(s: string) { return s.replace(/[&<>"']/g, c => ({ '&': '&amp
 
 function textResult(value: unknown) { return { content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }] }; }
 function makeMcpServer() {
-  const server = new McpServer({ name: 'tiktok-ai-manager', version: '1.0.0' });
+  const server = new McpServer({ name: 'tiktok-ai-manager', version: '1.1.0' });
 
-  server.registerTool('list_accounts', { description: 'List connected TikTok Creator and Business-labelled accounts. Account type is a workspace label; TikTok API permissions are determined by granted scopes.', inputSchema: {} }, async () => textResult(listAccountRows().map(publicAccount)));
+  server.registerTool('list_accounts', { description: 'List connected TikTok Creator and Business-labelled accounts. Account type is a workspace label; TikTok API permissions are determined by granted scopes.', inputSchema: {} }, async () => textResult((await listAccountRows()).map(publicAccount)));
 
   server.registerTool('get_profile', { description: 'Get the connected TikTok account profile and public account statistics. Requires user.info.basic and optionally user.info.profile/user.info.stats.', inputSchema: { account_id: z.string().describe('Connected account id from list_accounts') } }, async ({ account_id }) => {
     const token = await accessToken(account_id);
@@ -97,7 +100,7 @@ function makeMcpServer() {
     if (!confirmed) throw new Error('Explicit user confirmation is required.');
     const token = await accessToken(account_id);
     const result = await tiktokFetch(token, '/v2/post/publish/inbox/video/init/', { body: { ...(title ? { post_info: { title } } : {}), source_info: { source: 'PULL_FROM_URL', video_url } } });
-    if (result.data?.publish_id) db.prepare('INSERT OR REPLACE INTO publish_jobs(publish_id,account_id,mode,title,created_at) VALUES(?,?,?,?,?)').run(result.data.publish_id, account_id, 'draft', title ?? null, Math.floor(Date.now()/1000));
+    if (result.data?.publish_id) await query('INSERT INTO publish_jobs(publish_id,account_id,mode,title,created_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT(publish_id) DO NOTHING', [result.data.publish_id, account_id, 'draft', title ?? null, Math.floor(Date.now() / 1000)]);
     return textResult({ ...result, note: 'This is an inbox draft, not a published post. The account owner must open TikTok and finish posting.' });
   });
 
@@ -117,12 +120,12 @@ function makeMcpServer() {
       post_info: { title, privacy_level, disable_comment, disable_duet, disable_stitch },
       source_info: { source: 'PULL_FROM_URL', video_url }
     } });
-    if (result.data?.publish_id) db.prepare('INSERT OR REPLACE INTO publish_jobs(publish_id,account_id,mode,title,created_at) VALUES(?,?,?,?,?)').run(result.data.publish_id, account_id, 'direct', title, Math.floor(Date.now()/1000));
+    if (result.data?.publish_id) await query('INSERT INTO publish_jobs(publish_id,account_id,mode,title,created_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT(publish_id) DO NOTHING', [result.data.publish_id, account_id, 'direct', title, Math.floor(Date.now() / 1000)]);
     return textResult({ ...result, note: 'Publishing is asynchronous. Use get_publish_status with the returned publish_id. Un-audited TikTok apps are restricted to private visibility.' });
   });
 
   server.registerTool('get_publish_status', { description: 'Check the processing/publishing status of a video draft or direct post initialized by this MCP server.', inputSchema: { account_id: z.string(), publish_id: z.string() } }, async ({ account_id, publish_id }) => {
-    const job = db.prepare('SELECT account_id FROM publish_jobs WHERE publish_id=?').get(publish_id) as { account_id: string } | undefined;
+    const [job] = await query<{ account_id: string }>('SELECT account_id FROM publish_jobs WHERE publish_id=$1', [publish_id]);
     if (!job || job.account_id !== account_id) throw new Error('Unknown publish_id for this account.');
     const token = await accessToken(account_id);
     return textResult(await tiktokFetch(token, '/v2/post/publish/status/fetch/', { body: { publish_id } }));
@@ -158,15 +161,21 @@ app.post('/mcp', apiAuth, async (req, res) => {
 app.get('/mcp', apiAuth, (_req, res) => res.status(405).set('Allow', 'POST').send('MCP Streamable HTTP endpoint. Send an authenticated POST request.'));
 app.delete('/mcp', apiAuth, (_req, res) => res.status(405).send('Stateless MCP endpoint; no session to delete.'));
 
-app.get('/admin/connect-links', apiAuth, (_req, res) => {
-  const createLink = (type: AccountType) => {
+app.get('/admin/connect-links', apiAuth, async (_req, res) => {
+  const createLink = async (type: AccountType) => {
     const state = randomBytes(32).toString('hex');
-    db.prepare('INSERT INTO oauth_states(state,account_type,created_at) VALUES(?,?,?)').run(state, type, Math.floor(Date.now() / 1000));
+    await query('INSERT INTO oauth_states(state,account_type,created_at) VALUES($1,$2,$3)', [state, type, Math.floor(Date.now() / 1000)]);
     return `${config.baseUrl}/oauth/tiktok/start?state=${encodeURIComponent(state)}`;
   };
-  res.json({ creator: createLink('creator'), business: createLink('business'),
+  res.json({ creator: await createLink('creator'), business: await createLink('business'),
     warning: 'Treat these one-time URLs as secrets. Anyone with a link can authorize an account into this MCP workspace. Links expire after 10 minutes.' });
 });
-app.get('/admin/accounts', apiAuth, (_req, res) => res.json(listAccountRows().map(publicAccount)));
+app.get('/admin/accounts', apiAuth, async (_req, res) => res.json((await listAccountRows()).map(publicAccount)));
+
+app.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
+  console.error('Request failed', error);
+  if (res.headersSent) return next(error);
+  res.status(500).json({ error: 'Internal server error' });
+});
 
 app.listen(config.port, '0.0.0.0', () => console.log(`TikTok MCP listening on ${config.port}; MCP endpoint ${config.baseUrl}/mcp`));
