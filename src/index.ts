@@ -8,6 +8,7 @@ import { config, missingSettings } from './config.js';
 import { query } from './db.js';
 import { connectPage, privacyPage, termsPage } from './legal.js';
 import { safeEqual } from './crypto.js';
+import { MAX_VIDEO_BYTES, planUpload } from './upload.js';
 import { accessToken, disconnectAccount, exchangeCode, listAccountRows, publicAccount, tiktokFetch, type AccountType } from './tiktok.js';
 
 const app = express();
@@ -33,7 +34,7 @@ function apiAuth(req: Request, res: Response, next: NextFunction) {
 }
 
 
-app.get('/health', (_req, res) => res.json({ ok: true, service: 'tiktok-ai-mcp', version: '1.1.0', ready: missingSettings.length === 0, missing_settings: missingSettings }));
+app.get('/health', (_req, res) => res.json({ ok: true, service: 'tiktok-ai-mcp', version: '1.2.0', ready: missingSettings.length === 0, missing_settings: missingSettings }));
 app.get('/privacy', (_req, res) => res.type('html').send(privacyPage));
 app.get('/terms', (_req, res) => res.type('html').send(termsPage));
 app.use((_req, res, next) => {
@@ -69,7 +70,7 @@ function escapeHtml(s: string) { return s.replace(/[&<>"']/g, c => ({ '&': '&amp
 
 function textResult(value: unknown) { return { content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }] }; }
 function makeMcpServer() {
-  const server = new McpServer({ name: 'tiktok-ai-manager', version: '1.1.0' });
+  const server = new McpServer({ name: 'tiktok-ai-manager', version: '1.2.0' });
 
   server.registerTool('list_accounts', { description: 'List connected TikTok Creator and Business-labelled accounts. Account type is a workspace label; TikTok API permissions are determined by granted scopes.', inputSchema: {} }, async () => textResult((await listAccountRows()).map(publicAccount)));
 
@@ -105,6 +106,23 @@ function makeMcpServer() {
     const result = await tiktokFetch(token, '/v2/post/publish/inbox/video/init/', { body: { ...(title ? { post_info: { title } } : {}), source_info: { source: 'PULL_FROM_URL', video_url } } });
     if (result.data?.publish_id) await query('INSERT INTO publish_jobs(publish_id,account_id,mode,title,created_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT(publish_id) DO NOTHING', [result.data.publish_id, account_id, 'draft', title ?? null, Math.floor(Date.now() / 1000)]);
     return textResult({ ...result, note: 'This is an inbox draft, not a published post. The account owner must open TikTok and finish posting.' });
+  });
+
+  server.registerTool('start_video_draft_upload', { description: 'Start sending a local video file to the TikTok inbox as a draft. No verified domain is needed. Returns a temporary TikTok upload_url and the parts to send: PUT each part of the file to upload_url, in order, with the returned headers. Then check get_publish_status. The user must finish editing and publish inside TikTok. Treat upload_url as a secret.', inputSchema: {
+    account_id: z.string(), video_size: z.number().int().min(1).max(MAX_VIDEO_BYTES).describe('Exact file size in bytes'),
+    content_type: z.enum(['video/mp4', 'video/quicktime', 'video/webm']).default('video/mp4'),
+    confirmed: z.literal(true).describe('Must be true only after the user explicitly confirms uploading this video to TikTok.')
+  } }, async ({ account_id, video_size, content_type, confirmed }) => {
+    if (!confirmed) throw new Error('Explicit user confirmation is required.');
+    const { parts, ...source } = planUpload(video_size);
+    const token = await accessToken(account_id);
+    const result = await tiktokFetch(token, '/v2/post/publish/inbox/video/init/', { body: { source_info: { source: 'FILE_UPLOAD', ...source } } });
+    const { publish_id, upload_url } = result.data ?? {};
+    if (!publish_id || !upload_url) throw new Error('TikTok did not return an upload URL.');
+    await query('INSERT INTO publish_jobs(publish_id,account_id,mode,title,created_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT(publish_id) DO NOTHING', [publish_id, account_id, 'draft', null, Math.floor(Date.now() / 1000)]);
+    return textResult({ publish_id, upload_url, method: 'PUT',
+      parts: parts.map(part => ({ 'Content-Type': content_type, 'Content-Length': part.content_length, 'Content-Range': part.content_range })),
+      note: 'Nothing is uploaded until every part is sent. This creates an inbox draft, not a published post. The account owner must open TikTok and finish posting.' });
   });
 
   server.registerTool('publish_video_from_url', { description: 'Direct-publish a video from a URL. Requires video.publish, Content Posting API Direct Post enabled, an approved/audited app for public visibility, a verified media URL domain, fresh creator options and explicit user confirmation. Before using, call get_creator_posting_options and present available settings to the user.', inputSchema: {
