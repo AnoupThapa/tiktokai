@@ -1,0 +1,10 @@
+{
+  "name": "tiktok-ai-manager",
+  "version": "1.0.1",
+  "description": "Connect Claude to an authorized TikTok MCP server to inspect profiles and videos, review available analytics, upload drafts, and publish videos when TikTok permissions allow.",
+  "author": {
+    "name": "TikTok AI Manager"
+  },
+  "license": "MIT",
+  "keywords": ["tiktok", "mcp", "social-media", "creator", "analytics", "publishing"]
+}

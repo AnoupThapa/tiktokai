@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "tiktok": {
+      "type": "http",
+      "url": "${TIKTOK_MCP_URL}",
+      "headers": {
+        "Authorization": "Bearer ${TIKTOK_MCP_API_KEY}"
+      }
+    }
+  }
+}
