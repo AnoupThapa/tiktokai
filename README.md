@@ -7,7 +7,7 @@ A cloud-hosted Model Context Protocol server for Claude and other MCP-compatible
 - Connect multiple accounts; each connection is labelled `creator` or `business` for workspace organisation. TikTok's actual capabilities are governed by the scopes and products approved for your developer app, not by this label.
 - OAuth authorization-code exchange, rotating refresh-token storage, automatic access-token refresh, and revocation on disconnect.
 - Profile and public video retrieval, available per-video metrics, and a simple recent-video analytics summary.
-- Upload video by URL as a TikTok inbox draft.
+- Upload video by URL, or from a local file, as a TikTok inbox draft.
 - Direct-post video by URL when TikTok has approved `video.publish` and Direct Post is enabled.
 - Query post status.
 - Stateless Streamable HTTP MCP endpoint at `/mcp`.
@@ -17,7 +17,7 @@ A cloud-hosted Model Context Protocol server for Claude and other MCP-compatible
 1. Register an app at [TikTok for Developers](https://developers.tiktok.com/) and add Login Kit, TikTok API/Display API, and Content Posting API products as applicable.
 2. Request the scopes you need: `user.info.basic`, `user.info.profile`, `user.info.stats`, `video.list`, `video.upload`, and `video.publish`. TikTok must approve them, and each user must consent.
 3. Direct Post requires the Content Posting API with Direct Post enabled. Until the app passes TikTok's Content Posting API audit, direct posts are restricted to private viewing.
-4. For `PULL_FROM_URL`, the media URL must be on a domain or URL prefix verified in the TikTok Developer Portal. The server does not fetch arbitrary local files or upload files itself in this starter version.
+4. For `PULL_FROM_URL`, the media URL must be on a domain or URL prefix verified in the TikTok Developer Portal. To send a local file without a verified domain, use `start_video_draft_upload`: it returns a temporary TikTok upload URL, and the client sends the file there directly.
 5. Draft uploads are not published. The account owner must open TikTok and finish posting from the inbox notification. TikTok limits pending unposted drafts.
 6. `creator` and `business` are connection labels, not a promise that every TikTok API is available to both account types. The same granted scopes and account eligibility determine access.
 7. This starter does not provide general comment reading/replies, moderation, ad campaign management, or a native scheduler. TikTok does not expose a general-purpose comments-management API to ordinary Login Kit apps. Do not assume Research API access.
@@ -115,6 +115,7 @@ Example generic MCP client config (only if the client supports remote HTTP heade
 | `get_video_details` | Query selected video metadata and metrics |
 | `get_creator_posting_options` | Current allowed privacy/interactions before posting |
 | `upload_video_draft_from_url` | Upload a draft to TikTok inbox |
+| `start_video_draft_upload` | Get a temporary TikTok URL to send a local file as an inbox draft |
 | `publish_video_from_url` | Direct post a video, with explicit confirmation |
 | `get_publish_status` | Check async upload/post status |
 | `get_analytics_summary` | Aggregate recent-video metrics |

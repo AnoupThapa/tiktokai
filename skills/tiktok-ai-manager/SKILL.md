@@ -16,6 +16,7 @@ Use the `tiktok` MCP server configured by this plugin. The MCP server must alrea
 - `get_analytics_summary`: summarize the recent videos returned by the API. Do not describe this as complete historical analytics.
 - `get_creator_posting_options`: check current posting/privacy options before publishing.
 - `upload_video_draft_from_url`: send a video URL to TikTok as a draft/inbox upload.
+- `start_video_draft_upload`: start a draft upload of a local file, then PUT each part to the returned URL. Never show that URL to anyone.
 - `publish_video_from_url`: publish a video when the app has the required Content Posting API permissions and audit status.
 - `get_publish_status`: check an asynchronous upload or publishing request.
 - `disconnect_account`: disconnect an account after explicit user confirmation.
