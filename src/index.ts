@@ -6,7 +6,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod';
 import { config, missingSettings } from './config.js';
 import { query } from './db.js';
-import { privacyPage, termsPage } from './legal.js';
+import { connectPage, privacyPage, termsPage } from './legal.js';
 import { safeEqual } from './crypto.js';
 import { accessToken, disconnectAccount, exchangeCode, listAccountRows, publicAccount, tiktokFetch, type AccountType } from './tiktok.js';
 
@@ -164,14 +164,21 @@ app.post('/mcp', apiAuth, async (req, res) => {
 app.get('/mcp', apiAuth, (_req, res) => res.status(405).set('Allow', 'POST').send('MCP Streamable HTTP endpoint. Send an authenticated POST request.'));
 app.delete('/mcp', apiAuth, (_req, res) => res.status(405).send('Stateless MCP endpoint; no session to delete.'));
 
+async function createConnectLink(type: AccountType) {
+  const state = randomBytes(32).toString('hex');
+  await query('INSERT INTO oauth_states(state,account_type,created_at) VALUES($1,$2,$3)', [state, type, Math.floor(Date.now() / 1000)]);
+  return `${config.baseUrl}/oauth/tiktok/start?state=${encodeURIComponent(state)}`;
+}
 app.get('/admin/connect-links', apiAuth, async (_req, res) => {
-  const createLink = async (type: AccountType) => {
-    const state = randomBytes(32).toString('hex');
-    await query('INSERT INTO oauth_states(state,account_type,created_at) VALUES($1,$2,$3)', [state, type, Math.floor(Date.now() / 1000)]);
-    return `${config.baseUrl}/oauth/tiktok/start?state=${encodeURIComponent(state)}`;
-  };
-  res.json({ creator: await createLink('creator'), business: await createLink('business'),
+  res.json({ creator: await createConnectLink('creator'), business: await createConnectLink('business'),
     warning: 'Treat these one-time URLs as secrets. Anyone with a link can authorize an account into this MCP workspace. Links expire after 10 minutes.' });
+});
+// Browser page for connecting an account without a command line. The key is sent in the POST body, never in a URL.
+app.get('/connect', (_req, res) => res.type('html').send(connectPage()));
+app.post('/connect', express.urlencoded({ extended: false, limit: '4kb' }), async (req, res) => {
+  const key = typeof req.body?.key === 'string' ? req.body.key.trim() : '';
+  if (!key || !safeEqual(key, config.mcpApiKey)) return res.status(401).type('html').send(connectPage('That key is not right. Copy MCP_API_KEY from Render and try again.'));
+  res.redirect(303, await createConnectLink(req.body.type === 'business' ? 'business' : 'creator'));
 });
 app.get('/admin/accounts', apiAuth, async (_req, res) => res.json((await listAccountRows()).map(publicAccount)));
 

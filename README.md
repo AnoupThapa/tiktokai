@@ -66,6 +66,8 @@ Tables are created automatically in the Postgres database at `DATABASE_URL`. Nev
 
 The Dockerfile and `fly.toml` also work on Fly.io, with the same settings supplied as Fly secrets.
 
+To connect an account in a browser, open `https://YOUR_HOST/connect` and enter `MCP_API_KEY`.
+
 Check deployment:
 
 ```bash
