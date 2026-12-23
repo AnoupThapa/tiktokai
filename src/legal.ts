@@ -1,4 +1,4 @@
-const CONTACT = '<a href="https://github.com/AnoupThapa/tiktokai/issues">github.com/AnoupThapa/tiktokai/issues</a>';
+const CONTACT = '<a href="mailto:anoupthapa@gmail.com">anoupthapa@gmail.com</a>';
 
 function page(title: string, paragraphs: string[]) {
   return `<!DOCTYPE html>
