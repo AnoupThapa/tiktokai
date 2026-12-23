@@ -6,6 +6,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod';
 import { config, missingSettings } from './config.js';
 import { query } from './db.js';
+import { privacyPage, termsPage } from './legal.js';
 import { safeEqual } from './crypto.js';
 import { accessToken, disconnectAccount, exchangeCode, listAccountRows, publicAccount, tiktokFetch, type AccountType } from './tiktok.js';
 
@@ -33,6 +34,8 @@ function apiAuth(req: Request, res: Response, next: NextFunction) {
 
 
 app.get('/health', (_req, res) => res.json({ ok: true, service: 'tiktok-ai-mcp', version: '1.1.0', ready: missingSettings.length === 0, missing_settings: missingSettings }));
+app.get('/privacy', (_req, res) => res.type('html').send(privacyPage));
+app.get('/terms', (_req, res) => res.type('html').send(termsPage));
 app.use((_req, res, next) => {
   if (missingSettings.length) return res.status(503).json({ error: `Setup is not finished. Missing settings: ${missingSettings.join(', ')}` });
   next();
